@@ -1298,8 +1298,17 @@ function setTheme(theme){
     }
   }
 
+  function syncVisibleSteps(){
+    if(document.getElementById('mainView').classList.contains('hidden')) return;
+    const input=document.querySelector('#days .steps-input');
+    if(!input) return;
+    const steps=String(app.weeks?.[dateKey(viewMonday)]?.days?.[selectedDayIndex]?.steps ?? '');
+    if(input.value!==steps) input.value=steps;
+  }
+
   function renderWeek(){
     const w=ensureWeek();
+    const weekKey=dateKey(viewMonday);
     const sun=addDays(viewMonday,6);
     document.getElementById('weekRange').textContent =
       `${formatFull(viewMonday)} – ${formatFull(sun)}`;
@@ -1358,7 +1367,7 @@ function setTheme(theme){
 
       <div class="row">
         <div class="label">Počet kroků</div>
-        <input class="steps-input" data-day="${i}" inputmode="numeric" pattern="[0-9]*"
+        <input class="steps-input" data-day="${i}" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
                type="number" min="0" step="1" placeholder="např. 9850"
                value="${d.steps}">
       </div>
@@ -1485,8 +1494,12 @@ function setTheme(theme){
 
     holder.querySelectorAll('.steps-input').forEach(el=>{
       el.addEventListener('input', ()=>{
-        const dayI=Number(el.dataset.day);
-        ensureWeek().days[dayI].steps=el.value;
+        if(!el.isConnected || holder.querySelector('.steps-input')!==el ||
+           weekKey!==dateKey(viewMonday) || i!==selectedDayIndex ||
+           document.getElementById('mainView').classList.contains('hidden')) return;
+        const day=app.weeks?.[weekKey]?.days?.[i];
+        if(!day) return;
+        day.steps=el.value;
         save(); updateSummary();
       });
     });
@@ -1957,6 +1970,10 @@ function setTheme(theme){
   });
 
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeColor);
+  window.addEventListener('pageshow',()=>setTimeout(syncVisibleSteps,0));
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='visible') syncVisibleSteps();
+  });
 
   load();
   migratePlanV2();
