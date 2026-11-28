@@ -928,7 +928,7 @@ html[data-theme="sea"] {
       currentWeek.plan = DEFAULT_PLAN.map(day => [...day]);
     }
     app.planVersion = PLAN_VERSION;
-    // Persist with the next explicit save, not merely on opening the app.
+    save();
   }
 function applyTheme(theme){
   const allowed = ['green','rainbow','candy','sea'];
