@@ -1357,10 +1357,7 @@ function setTheme(theme){
       </div>
 
       <div class="row">
-        <div>
-          <div class="label">Počet kroků</div>
-          <div class="helper">Zapiš skutečnost, ne povinnost.</div>
-        </div>
+        <div class="label">Počet kroků</div>
         <input class="steps-input" data-day="${i}" inputmode="numeric" pattern="[0-9]*"
                type="number" min="0" step="1" placeholder="např. 9850"
                value="${d.steps}">
@@ -1388,7 +1385,7 @@ function setTheme(theme){
       </div>
 
       ${dayPlanned ? `
-      <div class="checkrow rescue">
+      <div id="exercise-rescue-row-${i}" class="checkrow rescue ${d.gym?'hidden':''}">
         <input type="checkbox" class="exercise-rescue" data-day="${i}" ${d.exerciseRescue?'checked':''}>
         <span class="ct">
           <strong>Záchranný den – cviky</strong>
@@ -1402,7 +1399,7 @@ function setTheme(theme){
       <div id="gym-msg-${i}" class="gym-msg ${d.gym?'show':''}">
         Posilovna ✓ Plánované mini cviky dnes nejsou povinné.
       </div>
-      <div id="exercise-msg-${i}" class="rescue-msg ${d.exerciseRescue?'show':''}">
+      <div id="exercise-msg-${i}" class="rescue-msg ${d.exerciseRescue && !d.gym?'show':''}">
         Záchranný den – cviky ✓ Dnes stačí odpočinek.
       </div>
 
@@ -1462,7 +1459,8 @@ function setTheme(theme){
       list.classList.toggle('disabled',blocked);
       list.querySelectorAll('.ex-check').forEach(input=>{ input.disabled=blocked; });
       document.getElementById(`gym-msg-${dayIndex}`).classList.toggle('show',day.gym);
-      document.getElementById(`exercise-msg-${dayIndex}`).classList.toggle('show',day.exerciseRescue);
+      document.getElementById(`exercise-rescue-row-${dayIndex}`)?.classList.toggle('hidden',day.gym);
+      document.getElementById(`exercise-msg-${dayIndex}`).classList.toggle('show',day.exerciseRescue && !day.gym);
 
       const planned=week.plan[dayIndex].length;
       const done=week.plan[dayIndex].filter(ex=>day.exercises[ex]).length;
