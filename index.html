@@ -219,10 +219,6 @@ html[data-theme="sea"] {
     .goalbox .n { font-size:1.35rem; font-weight:750; color:var(--green); }
     .progress { height:12px; background:var(--track); border-radius:99px; overflow:hidden; margin:13px 0 8px; }
     .progress > div { height:100%; background:var(--green); width:0%; transition:width .2s ease; }
-    .cheer {
-      margin-top:12px; padding:12px 13px; background:var(--green-soft);
-      border-radius:14px; font-weight:600;
-    }
     .weekly-summary { overflow:hidden; padding:12px; }
     .summary-v2 {
       display:grid; grid-template-columns:minmax(108px,138px) 1fr; gap:12px; align-items:center;
@@ -247,7 +243,7 @@ html[data-theme="sea"] {
     .summary-label { font-size:1rem; font-weight:700; }
     .summary-value { font-size:1rem; font-weight:750; color:var(--text); }
     .summary-side .progress { margin:0; background:var(--ring-track); }
-    .summary-side .cheer { margin-top:8px; padding:8px 10px; font-size:.92rem; }
+    .gym-summary .summary-top { margin-bottom:0; }
     .day-tabs {
       display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; margin-bottom:10px;
     }
@@ -313,10 +309,16 @@ html[data-theme="sea"] {
     .checkrow .ct { flex:1; }
     .checkrow .ct strong { display:block; font-size:.96rem; }
     .checkrow .ct small { display:block; color:var(--muted); margin-top:2px; }
+    .checkrow.gym { background:var(--green-soft); }
     .checkrow.rescue { background:var(--yellow-soft); }
     .exercise-list { margin-top:9px; }
     .exercise-list.disabled { opacity:.45; }
     .exercise-list.disabled input { pointer-events:none; }
+    .gym-msg {
+      display:none; margin-top:9px; padding:11px 12px; border-radius:13px;
+      background:var(--green-soft); color:var(--text); font-weight:600;
+    }
+    .gym-msg.show { display:block; }
     .rescue-msg {
       display:none; margin-top:9px; padding:11px 12px; border-radius:13px;
       background:var(--yellow-soft); color:var(--rescue-text); font-weight:600;
@@ -462,7 +464,6 @@ html[data-theme="sea"] {
       .summary-top { margin-bottom:4px; }
       .summary-label { font-size:.94rem; }
       .summary-value { font-size:.94rem; }
-      .summary-side .cheer { margin-top:6px; font-size:.86rem; padding:7px 9px; }
       .statsline { margin-top:6px; }
       .pill { font-size:.72rem; padding:4px 7px; }
       .day-tabs { gap:4px; margin-bottom:6px; }
@@ -526,7 +527,12 @@ html[data-theme="sea"] {
               </div>
               <div class="progress"><div id="exerciseProgressBar"></div></div>
             </div>
-            <div id="cheer" class="cheer">Pokračuj svým tempem.</div>
+            <div class="summary-row gym-summary">
+              <div class="summary-top">
+                <span class="summary-label">Posilovna</span>
+                <strong id="gymCount" class="summary-value">0×</strong>
+              </div>
+            </div>
           </div>
         </div>
         <div class="statsline">
@@ -858,7 +864,7 @@ html[data-theme="sea"] {
   function fmtNum(n){ return new Intl.NumberFormat('cs-CZ').format(n); }
 
   function defaultDay(){
-    return { steps:'', walkRescue:false, exerciseRescue:false, exercises:{}, extras:[] };
+    return { steps:'', walkRescue:false, exerciseRescue:false, gym:false, exercises:{}, extras:[] };
   }
   function normalizeWeek(w){
     if(!Array.isArray(w.plan) || w.plan.length !== 7){
@@ -870,6 +876,7 @@ html[data-theme="sea"] {
       steps: d?.steps ?? '',
       walkRescue: !!d?.walkRescue,
       exerciseRescue: !!d?.exerciseRescue,
+      gym: !!d?.gym,
       exercises: d?.exercises && typeof d.exercises === 'object' ? d.exercises : {},
       extras: Array.isArray(d?.extras) ? d.extras : []
     }));
@@ -982,7 +989,7 @@ function setTheme(theme){
   function plannedCountForWeek(w){
     let total=0;
     for(let i=0;i<7;i++){
-      if(w.days[i].exerciseRescue) continue;
+      if(w.days[i].exerciseRescue || w.days[i].gym) continue;
       total += w.plan[i].length;
     }
     return total;
@@ -990,7 +997,7 @@ function setTheme(theme){
   function completedCountForWeek(w){
     let total=0;
     for(let i=0;i<7;i++){
-      if(w.days[i].exerciseRescue) continue;
+      if(w.days[i].exerciseRescue || w.days[i].gym) continue;
       for(const ex of w.plan[i]) if(w.days[i].exercises[ex]) total++;
     }
     return total;
@@ -998,6 +1005,10 @@ function setTheme(theme){
 
   function extraCountForWeek(w){
     return w.days.reduce((sum,d)=>sum + (Array.isArray(d.extras) ? d.extras.length : 0), 0);
+  }
+
+  function gymCountForWeek(w){
+    return w.days.reduce((sum,d)=>sum + (d.gym ? 1 : 0), 0);
   }
 
   function weekSimpleStats(){
@@ -1016,7 +1027,7 @@ function setTheme(theme){
         const v=Number(String(d.steps).replace(/\s/g,''));
         if(Number.isFinite(v) && v>=0) steps.push(v);
       }
-      if(!d.exerciseRescue){
+      if(!d.exerciseRescue && !d.gym){
         for(const ex of plan[i] || []) if(d.exercises?.[ex]) exercises++;
       }
       exercises += Array.isArray(d.extras) ? d.extras.length : 0;
@@ -1045,7 +1056,7 @@ function setTheme(theme){
           const v=Number(String(d.steps).replace(/\s/g,''));
           if(Number.isFinite(v) && v>=0) steps.push(v);
         }
-        if(!d.exerciseRescue){
+        if(!d.exerciseRescue && !d.gym){
           for(const ex of plan[i] || []) if(d.exercises?.[ex]) exercises++;
         }
         exercises += Array.isArray(d.extras) ? d.extras.length : 0;
@@ -1250,6 +1261,7 @@ function setTheme(theme){
     });
 
     const done=completedCountForWeek(w), planned=plannedCountForWeek(w), extras=extraCountForWeek(w);
+    const gyms=gymCountForWeek(w);
     const pct = Math.max(0, Math.round((steps/weekGoal)*100));
     const capped = Math.min(100, pct);
     const exercisePct = planned ? Math.min(100, Math.round((done/planned)*100)) : 0;
@@ -1260,15 +1272,7 @@ function setTheme(theme){
     document.getElementById('progressBar').style.width = `${capped}%`;
     document.getElementById('exerciseProgressNumbers').textContent = `${done} / ${planned}`;
     document.getElementById('exerciseProgressBar').style.width = `${exercisePct}%`;
-
-    const cheer=document.getElementById('cheer');
-    if(steps >= weekGoal){
-      cheer.textContent='Týdenní cíl splněn. Všechno další je bonus.';
-    } else if(steps > 0 || done > 0 || extras > 0){
-      cheer.textContent='Pokračuj svým tempem.';
-    } else {
-      cheer.textContent='Začni prvním zapsaným dnem. Nemusí být dokonalý.';
-    }
+    document.getElementById('gymCount').textContent = `${gyms}×`;
 
     document.getElementById('extraStat').textContent=`Cviky navíc: ${extras}`;
     document.getElementById('walkRescueStat').textContent=`Záchranné dny – chůze: ${walkRescue}`;
@@ -1328,11 +1332,19 @@ function setTheme(theme){
 
     const dayDone = w.plan[i].filter(ex=>d.exercises[ex]).length;
     const dayPlanned = w.plan[i].length;
+    const exercisesBlocked = d.gym || d.exerciseRescue;
+    const exerciseCounter = d.gym && d.exerciseRescue
+      ? 'Posilovna + záchranný den'
+      : d.gym
+        ? 'Posilovna ✓'
+        : d.exerciseRescue
+          ? 'Záchranný den ✓'
+          : dayPlanned ? `${dayDone} / ${dayPlanned} splněno` : 'Volno';
     const exHTML = dayPlanned
       ? w.plan[i].map(ex=>{
           const meta=EXERCISES[ex];
           return `<div class="checkrow">
-            <input type="checkbox" class="ex-check" data-day="${i}" data-ex="${ex}" ${d.exercises[ex]?'checked':''}>
+            <input type="checkbox" class="ex-check" data-day="${i}" data-ex="${ex}" ${d.exercises[ex]?'checked':''} ${exercisesBlocked?'disabled':''}>
             <span class="ct"><strong>${meta.name}</strong><small>${meta.dose}</small></span>
           </div>`;
         }).join('')
@@ -1364,7 +1376,15 @@ function setTheme(theme){
 
       <div class="day-subhead">
         <strong>Cviky</strong>
-        <span class="section-counter">${dayPlanned ? `${dayDone} / ${dayPlanned} splněno` : 'Volno'}</span>
+        <span id="exercise-counter-${i}" class="section-counter">${exerciseCounter}</span>
+      </div>
+
+      <div class="checkrow gym">
+        <input type="checkbox" class="gym-check" data-day="${i}" ${d.gym?'checked':''}>
+        <span class="ct">
+          <strong>Posilovna – silový trénink</strong>
+          <small>Nahrazuje dnešní plánované mini cviky.</small>
+        </span>
       </div>
 
       ${dayPlanned ? `
@@ -1376,8 +1396,11 @@ function setTheme(theme){
         </span>
       </div>` : ''}
 
-      <div id="exercise-list-${i}" class="exercise-list ${d.exerciseRescue?'disabled':''}">
+      <div id="exercise-list-${i}" class="exercise-list ${exercisesBlocked?'disabled':''}">
         ${exHTML}
+      </div>
+      <div id="gym-msg-${i}" class="gym-msg ${d.gym?'show':''}">
+        Posilovna ✓ Plánované mini cviky dnes nejsou povinné.
       </div>
       <div id="exercise-msg-${i}" class="rescue-msg ${d.exerciseRescue?'show':''}">
         Záchranný den – cviky ✓ Dnes stačí odpočinek.
@@ -1431,6 +1454,28 @@ function setTheme(theme){
 
     renderExtras(i);
 
+    function syncPlannedExercises(dayIndex){
+      const week=ensureWeek();
+      const day=week.days[dayIndex];
+      const blocked=day.gym || day.exerciseRescue;
+      const list=document.getElementById(`exercise-list-${dayIndex}`);
+      list.classList.toggle('disabled',blocked);
+      list.querySelectorAll('.ex-check').forEach(input=>{ input.disabled=blocked; });
+      document.getElementById(`gym-msg-${dayIndex}`).classList.toggle('show',day.gym);
+      document.getElementById(`exercise-msg-${dayIndex}`).classList.toggle('show',day.exerciseRescue);
+
+      const planned=week.plan[dayIndex].length;
+      const done=week.plan[dayIndex].filter(ex=>day.exercises[ex]).length;
+      const counter=document.getElementById(`exercise-counter-${dayIndex}`);
+      counter.textContent=day.gym && day.exerciseRescue
+        ? 'Posilovna + záchranný den'
+        : day.gym
+          ? 'Posilovna ✓'
+          : day.exerciseRescue
+            ? 'Záchranný den ✓'
+            : planned ? `${done} / ${planned} splněno` : 'Volno';
+    }
+
     holder.querySelectorAll('.add-extra').forEach(btn=>{
       btn.addEventListener('click',()=>{
         const dayI=Number(btn.dataset.day);
@@ -1454,13 +1499,20 @@ function setTheme(theme){
         save(); updateSummary();
       });
     });
+    holder.querySelectorAll('.gym-check').forEach(el=>{
+      el.addEventListener('change', ()=>{
+        const dayI=Number(el.dataset.day);
+        ensureWeek().days[dayI].gym=el.checked;
+        syncPlannedExercises(dayI);
+        save(); updateSummary();
+      });
+    });
     holder.querySelectorAll('.exercise-rescue').forEach(el=>{
       el.addEventListener('change', ()=>{
         const dayI=Number(el.dataset.day);
         const day=ensureWeek().days[dayI];
         day.exerciseRescue=el.checked;
-        document.getElementById(`exercise-list-${dayI}`).classList.toggle('disabled',el.checked);
-        document.getElementById(`exercise-msg-${dayI}`).classList.toggle('show',el.checked);
+        syncPlannedExercises(dayI);
         save(); updateSummary();
       });
     });
@@ -1502,7 +1554,7 @@ function setTheme(theme){
   }
 
   function ritamDayHasData(day){
-    return !csvValueMissing(day?.steps) || !!day?.walkRescue || !!day?.exerciseRescue ||
+    return !csvValueMissing(day?.steps) || !!day?.walkRescue || !!day?.exerciseRescue || !!day?.gym ||
       Object.values(day?.exercises || {}).some(Boolean) || (Array.isArray(day?.extras) && day.extras.length>0);
   }
 
@@ -1590,7 +1642,7 @@ function setTheme(theme){
     const to=parseDateKey(toRaw);
     const rows=[[
       'Týden od','Datum','Den','Kroky','Záchranný den – chůze','Záchranný den – cviky',
-      'Kliky o stůl','Výpony na špičky','Jemný břišní zip','Zvedání kolene',
+      'Posilovna – silový trénink','Kliky o stůl','Výpony na špičky','Jemný břišní zip','Zvedání kolene',
       'Zakopávání ve stoje','Unožování ve stoje','Cviky navíc'
     ]];
 
@@ -1605,6 +1657,7 @@ function setTheme(theme){
       rows.push([
         wk, dateKey(dt), DAY_NAMES[i], d.steps || '',
         d.walkRescue?'ANO':'NE', d.exerciseRescue?'ANO':'NE',
+        d.gym?'ANO':'NE',
         d.exercises?.push?'ANO':'NE',
         d.exercises?.calf?'ANO':'NE',
         d.exercises?.core?'ANO':'NE',
@@ -1651,7 +1704,7 @@ function setTheme(theme){
     const exportDate=new Date();
     const payload={
       app:'Tydenni prehled pohybu',
-      version:3,
+      version:4,
       exportedAt:exportDate.toISOString(),
       dailyGoal:dailyGoalForDate(exportDate),
       weekGoal:weekGoalForMonday(mondayOf(exportDate)),
