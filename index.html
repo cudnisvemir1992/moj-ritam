@@ -663,10 +663,6 @@ html[data-theme="sea"] {
               <strong>Stažení hýždí · 5× po 5 s</strong>
               <small>Pevně, ale ne křečovitě zatni hýždě, normálně dýchej, asi 5 sekund podrž a uvolni. Jde vsedě i ve stoje.</small>
             </div>
-            <div class="guide-item">
-              <strong>Stažení lopatek · 5× po 5 s</strong>
-              <small>Vsedě nebo ve stoje stáhnout lopatky lehce k sobě a dolů, ramena netahat k uším.</small>
-            </div>
           </div>
         </details>
       </section>
@@ -748,6 +744,7 @@ html[data-theme="sea"] {
         <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);">
           <div class="label">Export CSV za období</div>
           <div class="helper">Vyber první a poslední den exportu.</div>
+          <div class="tiny">CSV má nové sloupce Zanožování ve stoje, Stažení hýždí a Stažení lopatek (historie).</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:9px;">
             <label class="tiny">Od
               <input id="csvFrom" type="date" style="width:100%;min-height:44px;margin-top:4px;border:1px solid var(--line);border-radius:13px;padding:8px 10px;background:var(--input-bg);color:var(--text);">
@@ -811,9 +808,17 @@ html[data-theme="sea"] {
     curl:    { name:'Zakopávání ve stoje', dose:'5× každá noha' },
     abduct:  { name:'Unožování ve stoje', dose:'5× každá noha' },
     kickback:{ name:'Zanožování ve stoje', dose:'5× každá noha' },
-    glute:   { name:'Stažení hýždí', dose:'5× po 5 s' },
-    scap:    { name:'Stažení lopatek', dose:'5× po 5 s' }
+    glute:   { name:'Stažení hýždí', dose:'5× po 5 s' }
   };
+
+  // Retired exercise IDs remain in stored historical records, never in active controls.
+  const HISTORICAL_EXERCISES = { scap: 'Stažení lopatek' };
+  function isActiveExercise(ex){
+    return Object.hasOwn(EXERCISES, ex);
+  }
+  function activePlanForDay(plan, i){
+    return (Array.isArray(plan?.[i]) ? plan[i] : []).filter(isActiveExercise);
+  }
 
   const DEFAULT_PLAN = [
     ['push','calf','knee'],
@@ -831,11 +836,14 @@ html[data-theme="sea"] {
   const LONG_DAY_NAMES = ['Pondělí','Úterý','Středa','Čtvrtek','Pátek','Sobota','Neděle'];
   let storageOK = true;
   let app = { weeks:{} };
-  let viewMonday = mondayOf(new Date());
-  let selectedDayIndex = dayIndexFromDate(new Date());
+  const initialToday = new Date();
+  let viewMonday = mondayOf(initialToday);
+  let selectedDayIndex = dayIndexFromDate(initialToday);
+  let lastTodayKey = dateKey(initialToday);
+  let followsToday = true;
   let statsMode = 'week';
   let statsWeekAnchor = cloneDate(viewMonday);
-  let statsMonthAnchor = new Date(viewMonday.getFullYear(), viewMonday.getMonth(), 1);
+  let statsMonthAnchor = monthOf(initialToday);
   let statsCustomFrom = '';
   let statsCustomTo = '';
   let statsCustomInitialized = false;
@@ -863,6 +871,33 @@ html[data-theme="sea"] {
   function formatFull(d){ return `${d.getDate()}. ${d.getMonth()+1}. ${d.getFullYear()}`; }
   function fmtNum(n){ return new Intl.NumberFormat('cs-CZ').format(n); }
 
+  function selectedDate(){ return addDays(viewMonday, selectedDayIndex); }
+  function monthOf(date){ return new Date(date.getFullYear(), date.getMonth(), 1); }
+  function selectDate(date){
+    viewMonday=mondayOf(date);
+    selectedDayIndex=dayIndexFromDate(date);
+    followsToday=dateKey(date)===dateKey(new Date());
+  }
+
+  // Keep legacy raw values intact, but count only non-negative safe integers.
+  // Also accept historically supported thousands-separated values.
+  function stepValue(raw){
+    if(typeof raw!=='string' && typeof raw!=='number') return null;
+    const text=String(raw).trim();
+    if(!/^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)$/.test(text)) return null;
+    const value=Number(text.replace(/\s/g,''));
+    return Number.isSafeInteger(value) && value>=0 ? value : null;
+  }
+
+  function acceptManualSteps(input,day){
+    if(input.validity.badInput || (input.value!=='' && stepValue(input.value)===null)){
+      input.value=String(stepValue(day.steps) ?? day.steps ?? '');
+      return false;
+    }
+    day.steps=input.value;
+    return true;
+  }
+
   function defaultDay(){
     return { steps:'', walkRescue:false, exerciseRescue:false, gym:false, exercises:{}, extras:[] };
   }
@@ -873,7 +908,7 @@ html[data-theme="sea"] {
     if(!Array.isArray(w.days)) w.days = Array.from({length:7}, defaultDay);
     while(w.days.length < 7) w.days.push(defaultDay());
     w.days = w.days.map((d)=>({
-      steps: d?.steps ?? '',
+      steps: d && Object.hasOwn(d,'steps') ? d.steps : '',
       walkRescue: !!d?.walkRescue,
       exerciseRescue: !!d?.exerciseRescue,
       gym: !!d?.gym,
@@ -921,14 +956,19 @@ html[data-theme="sea"] {
     }
   }
 
-  function migratePlanV2(){
-    if(app.planVersion === PLAN_VERSION) return;
-    const currentWeek = app.weeks?.[PLAN_V2_START_WEEK];
+  function migratePlanV2(data){
+    if(data.planVersion === PLAN_VERSION) return false;
+    const currentWeek = data.weeks?.[PLAN_V2_START_WEEK];
     if(currentWeek){
-      currentWeek.plan = DEFAULT_PLAN.map(day => [...day]);
+      currentWeek.plan = DEFAULT_PLAN.map((day,i) => [
+        ...day,
+        ...(Array.isArray(currentWeek.plan?.[i])
+          ? currentWeek.plan[i].filter(ex=>Object.hasOwn(HISTORICAL_EXERCISES,ex))
+          : [])
+      ]);
     }
-    app.planVersion = PLAN_VERSION;
-    save();
+    data.planVersion = PLAN_VERSION;
+    return true;
   }
 function applyTheme(theme){
   const allowed = ['green','rainbow','candy','sea'];
@@ -990,7 +1030,7 @@ function setTheme(theme){
     let total=0;
     for(let i=0;i<7;i++){
       if(w.days[i].exerciseRescue || w.days[i].gym) continue;
-      total += w.plan[i].length;
+      total += activePlanForDay(w.plan,i).length;
     }
     return total;
   }
@@ -998,7 +1038,7 @@ function setTheme(theme){
     let total=0;
     for(let i=0;i<7;i++){
       if(w.days[i].exerciseRescue || w.days[i].gym) continue;
-      for(const ex of w.plan[i]) if(w.days[i].exercises[ex]) total++;
+      for(const ex of activePlanForDay(w.plan,i)) if(w.days[i].exercises[ex]) total++;
     }
     return total;
   }
@@ -1023,10 +1063,8 @@ function setTheme(theme){
     for(let i=0;i<7;i++){
       const d=days[i];
       if(!d) continue;
-      if(d.steps !== ''){
-        const v=Number(String(d.steps).replace(/\s/g,''));
-        if(Number.isFinite(v) && v>=0) steps.push(v);
-      }
+      const v=stepValue(d.steps);
+      if(v!==null) steps.push(v);
       if(!d.exerciseRescue && !d.gym){
         for(const ex of plan[i] || []) if(d.exercises?.[ex]) exercises++;
       }
@@ -1036,7 +1074,7 @@ function setTheme(theme){
       avgSteps: steps.length ? Math.round(steps.reduce((a,b)=>a+b,0)/steps.length) : null,
       exercises,
       days:steps.length,
-      totalSteps:steps.reduce((a,b)=>a+b,0)
+      totalSteps:steps.length ? steps.reduce((a,b)=>a+b,0) : null
     };
   }
 
@@ -1052,10 +1090,8 @@ function setTheme(theme){
         const dt=addDays(monday,i);
         if(dt.getFullYear()!==y || dt.getMonth()!==m) continue;
         const d=days[i] || defaultDay();
-        if(d.steps !== ''){
-          const v=Number(String(d.steps).replace(/\s/g,''));
-          if(Number.isFinite(v) && v>=0) steps.push(v);
-        }
+        const v=stepValue(d.steps);
+        if(v!==null) steps.push(v);
         if(!d.exerciseRescue && !d.gym){
           for(const ex of plan[i] || []) if(d.exercises?.[ex]) exercises++;
         }
@@ -1069,12 +1105,6 @@ function setTheme(theme){
     };
   }
 
-  function customStatsStepValue(raw){
-    if(csvValueMissing(raw)) return null;
-    const value=Number(String(raw).replace(/\s/g,''));
-    return Number.isFinite(value) && value>=0 ? value : null;
-  }
-
   function customSimpleStats(from,to){
     let totalSteps=0, days=0, totalDays=0;
     for(let dt=cloneDate(from);dt<=to;dt=addDays(dt,1)){
@@ -1082,7 +1112,7 @@ function setTheme(theme){
       const monday=mondayOf(dt);
       const w=app.weeks?.[dateKey(monday)];
       const i=dayIndexFromDate(dt);
-      const value=customStatsStepValue(w?.days?.[i]?.steps);
+      const value=stepValue(w?.days?.[i]?.steps);
       if(value===null) continue;
       totalSteps+=value;
       days++;
@@ -1106,7 +1136,7 @@ function setTheme(theme){
       const monday=mondayOf(dt);
       const w=app.weeks?.[dateKey(monday)];
       const i=dayIndexFromDate(dt);
-      if(customStatsStepValue(w?.days?.[i]?.steps)===null) missing.push(cloneDate(dt));
+      if(stepValue(w?.days?.[i]?.steps)===null) missing.push(cloneDate(dt));
     }
     return missing;
   }
@@ -1228,6 +1258,7 @@ function setTheme(theme){
 
   function showStats(){
     statsWeekAnchor=cloneDate(viewMonday);
+    statsMonthAnchor=monthOf(selectedDate());
     document.getElementById('mainView').classList.add('hidden');
     document.getElementById('settingsView').classList.add('hidden');
     document.getElementById('statsView').classList.remove('hidden');
@@ -1254,8 +1285,8 @@ function setTheme(theme){
     const weekGoal=weekGoalForMonday(viewMonday);
     let steps=0, walkRescue=0, exerciseRescue=0;
     w.days.forEach(d=>{
-      const v = Number(String(d.steps).replace(/\s/g,''));
-      if(Number.isFinite(v) && v>0) steps += Math.round(v);
+      const v=stepValue(d.steps);
+      if(v!==null) steps += v;
       if(d.walkRescue) walkRescue++;
       if(d.exerciseRescue) exerciseRescue++;
     });
@@ -1289,7 +1320,7 @@ function setTheme(theme){
     if(d.walkRescue){
       status.className='status rescue';
       status.textContent='Záchranný den ✓';
-    } else if(Number(d.steps)>0) {
+    } else if(stepValue(d.steps)!==null) {
       status.className='status done';
       status.textContent='Kroky zapsány ✓';
     } else {
@@ -1302,8 +1333,25 @@ function setTheme(theme){
     if(document.getElementById('mainView').classList.contains('hidden')) return;
     const input=document.querySelector('#days .steps-input');
     if(!input) return;
-    const steps=String(app.weeks?.[dateKey(viewMonday)]?.days?.[selectedDayIndex]?.steps ?? '');
+    const raw=app.weeks?.[dateKey(viewMonday)]?.days?.[selectedDayIndex]?.steps;
+    const steps=String(stepValue(raw) ?? raw ?? '');
     if(input.value!==steps) input.value=steps;
+  }
+
+  function resumeDay(){
+    const now=new Date();
+    const todayKey=dateKey(now);
+    if(todayKey!==lastTodayKey){
+      lastTodayKey=todayKey;
+      if(followsToday){
+        selectDate(now);
+        renderWeek();
+      } else {
+        renderCompletenessStatus();
+      }
+      if(!document.getElementById('statsView').classList.contains('hidden')) updateSimpleStats();
+    }
+    syncVisibleSteps();
   }
 
   function renderWeek(){
@@ -1323,7 +1371,7 @@ function setTheme(theme){
       btn.className=`day-tab${i===selectedDayIndex ? ' active' : ''}`;
       btn.textContent=DAY_NAMES[i];
       btn.addEventListener('click',()=>{
-        selectedDayIndex=i;
+        selectDate(addDays(viewMonday,i));
         renderWeek();
       });
       tabs.appendChild(btn);
@@ -1339,8 +1387,9 @@ function setTheme(theme){
     const wrap=document.createElement('section');
     wrap.className='day';
 
-    const dayDone = w.plan[i].filter(ex=>d.exercises[ex]).length;
-    const dayPlanned = w.plan[i].length;
+    const activePlan = activePlanForDay(w.plan,i);
+    const dayDone = activePlan.filter(ex=>d.exercises[ex]).length;
+    const dayPlanned = activePlan.length;
     const exercisesBlocked = d.gym || d.exerciseRescue;
     const exerciseCounter = d.gym && d.exerciseRescue
       ? 'Posilovna + záchranný den'
@@ -1350,7 +1399,7 @@ function setTheme(theme){
           ? 'Záchranný den ✓'
           : dayPlanned ? `${dayDone} / ${dayPlanned} splněno` : 'Volno';
     const exHTML = dayPlanned
-      ? w.plan[i].map(ex=>{
+      ? activePlan.map(ex=>{
           const meta=EXERCISES[ex];
           return `<div class="checkrow">
             <input type="checkbox" class="ex-check" data-day="${i}" data-ex="${ex}" ${d.exercises[ex]?'checked':''} ${exercisesBlocked?'disabled':''}>
@@ -1368,8 +1417,7 @@ function setTheme(theme){
       <div class="row">
         <div class="label">Počet kroků</div>
         <input class="steps-input" data-day="${i}" inputmode="numeric" pattern="[0-9]*" autocomplete="off"
-               type="number" min="0" step="1" placeholder="např. 9850"
-               value="${d.steps}">
+               type="number" min="0" step="1" placeholder="např. 9850">
       </div>
 
       <div class="checkrow rescue">
@@ -1425,7 +1473,6 @@ function setTheme(theme){
             <option value="abduct">Unožování ve stoje · 5× každá noha</option>
             <option value="kickback">Zanožování ve stoje · 5× každá noha</option>
             <option value="glute">Stažení hýždí · 5× po 5 s</option>
-            <option value="scap">Stažení lopatek · 5× po 5 s</option>
           </select>
           <button type="button" class="btn add-extra" data-day="${i}">+ Přidat</button>
         </div>
@@ -1433,6 +1480,7 @@ function setTheme(theme){
       </div>
     `;
     holder.appendChild(wrap);
+    syncVisibleSteps();
 
     function renderExtras(dayIndex){
       const day=ensureWeek().days[dayIndex];
@@ -1443,6 +1491,11 @@ function setTheme(theme){
         return;
       }
       box.innerHTML=day.extras.map((ex,idx)=>{
+        if(Object.hasOwn(HISTORICAL_EXERCISES,ex)){
+          return `<div class="checkrow" style="margin-top:6px;">
+            <span class="ct"><strong>${HISTORICAL_EXERCISES[ex]}</strong><small>Historický záznam</small></span>
+          </div>`;
+        }
         const meta=EXERCISES[ex] || {name:ex,dose:''};
         return `<div class="checkrow" style="margin-top:6px;">
           <span class="ct"><strong>${meta.name} <span style="color:var(--green);">· navíc</span></strong><small>${meta.dose}</small></span>
@@ -1471,8 +1524,9 @@ function setTheme(theme){
       document.getElementById(`exercise-rescue-row-${dayIndex}`)?.classList.toggle('hidden',day.gym);
       document.getElementById(`exercise-msg-${dayIndex}`).classList.toggle('show',day.exerciseRescue && !day.gym);
 
-      const planned=week.plan[dayIndex].length;
-      const done=week.plan[dayIndex].filter(ex=>day.exercises[ex]).length;
+      const plan=activePlanForDay(week.plan,dayIndex);
+      const planned=plan.length;
+      const done=plan.filter(ex=>day.exercises[ex]).length;
       const counter=document.getElementById(`exercise-counter-${dayIndex}`);
       counter.textContent=day.gym && day.exerciseRescue
         ? 'Posilovna + záchranný den'
@@ -1487,6 +1541,7 @@ function setTheme(theme){
       btn.addEventListener('click',()=>{
         const dayI=Number(btn.dataset.day);
         const select=holder.querySelector(`.extra-select[data-day="${dayI}"]`);
+        if(!select || !isActiveExercise(select.value)) return;
         ensureWeek().days[dayI].extras.push(select.value);
         save(); renderExtras(dayI); updateSummary();
       });
@@ -1499,7 +1554,7 @@ function setTheme(theme){
            document.getElementById('mainView').classList.contains('hidden')) return;
         const day=app.weeks?.[weekKey]?.days?.[i];
         if(!day) return;
-        day.steps=el.value;
+        if(!acceptManualSteps(el,day)) return;
         save(); updateSummary();
       });
     });
@@ -1530,6 +1585,7 @@ function setTheme(theme){
     holder.querySelectorAll('.ex-check').forEach(el=>{
       el.addEventListener('change', ()=>{
         const dayI=Number(el.dataset.day), ex=el.dataset.ex;
+        if(!isActiveExercise(ex)) return;
         ensureWeek().days[dayI].exercises[ex]=el.checked;
         save(); updateSummary();
       });
@@ -1610,8 +1666,7 @@ function setTheme(theme){
       button.className='data-completeness-day';
       button.textContent=`${date.getDate()}. ${date.getMonth()+1}. ${date.getFullYear()} – kroky`;
       button.addEventListener('click',()=>{
-        viewMonday=mondayOf(date);
-        selectedDayIndex=dayIndexFromDate(date);
+        selectDate(date);
         renderWeek();
         window.scrollTo({top:0,behavior:'smooth'});
       });
@@ -1624,13 +1679,13 @@ function setTheme(theme){
 
   function missingRitamCsvData(from,to){
     const missing=[];
-    const today=cloneDate(new Date());
-    const checkTo=to<today?to:today;
+    const yesterday=addDays(new Date(),-1);
+    const checkTo=to<yesterday?to:yesterday;
     for(let dt=cloneDate(from);dt<=checkTo;dt=addDays(dt,1)){
       const monday=mondayOf(dt);
       const w=app.weeks?.[dateKey(monday)];
       const i=Math.round((cloneDate(dt)-monday)/(24*60*60*1000));
-      if(csvValueMissing(w?.days?.[i]?.steps)) missing.push(cloneDate(dt));
+      if(stepValue(w?.days?.[i]?.steps)===null) missing.push(cloneDate(dt));
     }
     return missing;
   }
@@ -1654,7 +1709,8 @@ function setTheme(theme){
     const rows=[[
       'Týden od','Datum','Den','Kroky','Záchranný den – chůze','Záchranný den – cviky',
       'Posilovna – silový trénink','Kliky o stůl','Výpony na špičky','Jemný břišní zip','Zvedání kolene',
-      'Zakopávání ve stoje','Unožování ve stoje','Cviky navíc'
+      'Zakopávání ve stoje','Unožování ve stoje','Zanožování ve stoje','Stažení hýždí','Cviky navíc',
+      'Stažení lopatek (historie)'
     ]];
 
     let dt=cloneDate(from);
@@ -1666,7 +1722,7 @@ function setTheme(theme){
       const d=w?.days?.[i] || defaultDay();
 
       rows.push([
-        wk, dateKey(dt), DAY_NAMES[i], d.steps || '',
+        wk, dateKey(dt), DAY_NAMES[i], d.steps ?? '',
         d.walkRescue?'ANO':'NE', d.exerciseRescue?'ANO':'NE',
         d.gym?'ANO':'NE',
         d.exercises?.push?'ANO':'NE',
@@ -1675,7 +1731,10 @@ function setTheme(theme){
         d.exercises?.knee?'ANO':'NE',
         d.exercises?.curl?'ANO':'NE',
         d.exercises?.abduct?'ANO':'NE',
-        (d.extras || []).map(ex => EXERCISES[ex]?.name || ex).join(' | ')
+        d.exercises?.kickback?'ANO':'NE',
+        d.exercises?.glute?'ANO':'NE',
+        (d.extras || []).map(ex => EXERCISES[ex]?.name || HISTORICAL_EXERCISES[ex] || ex).join(' | '),
+        Object.hasOwn(d.exercises || {},'scap') ? (d.exercises.scap?'ANO':'NE') : ''
       ]);
 
       dt=addDays(dt,1);
@@ -1734,10 +1793,32 @@ function setTheme(theme){
       const importedTheme=['green','rainbow','candy','sea'].includes(obj?.theme) ? obj.theme : null;
       if(!data) throw new Error('Neplatný formát zálohy.');
       if(!confirm('Import nahradí současná data v této stránce. Pokračovat?')) return;
+      if(typeof data.weeks!=='object' || Array.isArray(data.weeks)){
+        throw new Error('Neplatný formát týdnů.');
+      }
+      for(const [key,week] of Object.entries(data.weeks)){
+        if(!validIsoDate(key) || !week || typeof week!=='object' || Array.isArray(week)){
+          throw new Error('Neplatný záznam týdne.');
+        }
+        normalizeWeek(week);
+      }
+      migratePlanV2(data);
+      // Prepare the candidate without touching the live app or storage.
+      // localStorage.setItem is atomic on failure; verify the value before adoption.
+      const previous=localStorage.getItem(STORAGE_KEY);
+      const serialized=JSON.stringify(data);
+      localStorage.setItem(STORAGE_KEY,serialized);
+      try {
+        if(localStorage.getItem(STORAGE_KEY)!==serialized){
+          throw new Error('Zápis do úložiště se nepodařilo ověřit.');
+        }
+      } catch(e) {
+        if(previous===null) localStorage.removeItem(STORAGE_KEY);
+        else localStorage.setItem(STORAGE_KEY,previous);
+        throw e;
+      }
       app=data;
-      Object.keys(app.weeks || {}).forEach(key => normalizeWeek(app.weeks[key]));
-      migratePlanV2();
-      save();
+      storageOK=true;
       if(importedTheme) setTheme(importedTheme);
       renderWeek();
       alert('Záloha byla načtena.');
@@ -1800,8 +1881,8 @@ function setTheme(theme){
           errors.push(`Řádek ${rowNo}: kroky musí být celé nezáporné číslo.`);
           continue;
         }
-        const steps=Number(stepsRaw);
-        if(!Number.isSafeInteger(steps)){
+        const steps=stepValue(stepsRaw);
+        if(steps===null){
           errors.push(`Řádek ${rowNo}: neplatný počet kroků.`);
           continue;
         }
@@ -1852,14 +1933,13 @@ function setTheme(theme){
   }
 
   document.getElementById('prevWeek').addEventListener('click',()=>{
-    viewMonday=addDays(viewMonday,-7); renderWeek(); window.scrollTo({top:0,behavior:'smooth'});
+    selectDate(addDays(selectedDate(),-7)); renderWeek(); window.scrollTo({top:0,behavior:'smooth'});
   });
   document.getElementById('nextWeek').addEventListener('click',()=>{
-    viewMonday=addDays(viewMonday,7); renderWeek(); window.scrollTo({top:0,behavior:'smooth'});
+    selectDate(addDays(selectedDate(),7)); renderWeek(); window.scrollTo({top:0,behavior:'smooth'});
   });
   document.getElementById('todayBtn').addEventListener('click',()=>{
-    viewMonday=mondayOf(new Date());
-    selectedDayIndex=dayIndexFromDate(new Date());
+    selectDate(new Date());
     renderWeek();
     window.scrollTo({top:0,behavior:'smooth'});
   });
@@ -1877,7 +1957,7 @@ function setTheme(theme){
   });
   document.getElementById('statsMonthBtn').addEventListener('click',()=>{
     statsMode='month';
-    statsMonthAnchor=new Date(statsWeekAnchor.getFullYear(),statsWeekAnchor.getMonth(),1);
+    statsMonthAnchor=monthOf(selectedDate());
     updateSimpleStats();
   });
   document.getElementById('statsCustomBtn').addEventListener('click',()=>{
@@ -1970,13 +2050,14 @@ function setTheme(theme){
   });
 
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', updateThemeColor);
-  window.addEventListener('pageshow',()=>setTimeout(syncVisibleSteps,0));
+  window.addEventListener('pageshow',()=>setTimeout(resumeDay,0));
+  window.addEventListener('focus',resumeDay);
   document.addEventListener('visibilitychange',()=>{
-    if(document.visibilityState==='visible') syncVisibleSteps();
+    if(document.visibilityState==='visible') resumeDay();
   });
 
   load();
-  migratePlanV2();
+  if(migratePlanV2(app)) save();
   loadTheme();
   renderWeek();
 })();
