@@ -20,3 +20,7 @@ data/
 Thumbs.db
 .vscode/
 .idea/
+
+# Python regression-test artifacts
+__pycache__/
+*.pyc
