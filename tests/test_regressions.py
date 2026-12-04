@@ -308,17 +308,22 @@ class RegressionTests(unittest.TestCase):
         original = self.raw_storage()
         memory = self.export_json()
         candidate = {"weeks": {"2026-09-14": week(day("999"))}}
-        self.page.evaluate("""window.nativeSet = Storage.prototype.setItem;
+        # Use explicit function bodies: an assignment expression returning a
+        # function can be auto-invoked by Playwright without a Storage receiver.
+        self.page.evaluate("""() => {
+            window.nativeSet = Storage.prototype.setItem;
             Storage.prototype.setItem = function(k,v) {
               if(k==='tydenni_pohyb_v1') throw new DOMException('full','QuotaExceededError');
               return nativeSet.call(this,k,v);
-            };""")
+            };
+        }""")
         self.assertIn("nepodařilo", self.import_json(candidate))
         self.assertEqual(self.raw_storage(), original)
         self.assertEqual(self.export_json(), memory)
-        self.page.evaluate("Storage.prototype.setItem = nativeSet")
+        self.page.evaluate("() => { Storage.prototype.setItem = nativeSet; }")
         # Simulate a successful set followed by an unverifiable read, then restore.
-        self.page.evaluate("""window.nativeGet = Storage.prototype.getItem;
+        self.page.evaluate("""() => {
+            window.nativeGet = Storage.prototype.getItem;
             window.failRead = false;
             Storage.prototype.setItem = function(k,v) {
               nativeSet.call(this,k,v);
@@ -329,11 +334,15 @@ class RegressionTests(unittest.TestCase):
                 window.failRead=false; return 'unverified';
               }
               return nativeGet.call(this,k);
-            };""")
+            };
+        }""")
         self.assertIn("nepodařilo", self.import_json(candidate))
         self.assertEqual(self.raw_storage(), original)
         self.assertEqual(self.export_json(), memory)
-        self.page.evaluate("Storage.prototype.setItem = nativeSet; Storage.prototype.getItem = nativeGet")
+        self.page.evaluate("""() => {
+            Storage.prototype.setItem = nativeSet;
+            Storage.prototype.getItem = nativeGet;
+        }""")
         self.assertEqual(self.import_json(candidate), "Záloha byla načtena.")
         self.assertEqual(self.storage()["weeks"]["2026-09-14"]["days"][0]["steps"], "999")
         self.assertEqual(self.storage()["planVersion"], 2)
