@@ -10,7 +10,7 @@ const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const sw = fs.readFileSync(path.join(__dirname, '../service-worker.js'), 'utf8');
 const KEY = 'tydenni_pohyb_v1';
-const CACHE = 'moj-ritam-v3';
+const CACHE = 'moj-ritam-v4';
 const day = (steps='', more={}) => ({steps, walkRescue:false, exerciseRescue:false,
   gym:false, exercises:{}, extras:[], ...more});
 function week(days=[], plan=Array.from({length:7},()=>[])){
@@ -31,9 +31,9 @@ function appHarness(initial=seed({}), start=[2026,11,1]){
     setItem: (key,value) => entries.set(key,String(value)),
     removeItem: key => entries.delete(key)
   };
-  const createElement = () => {
+  const createElement = tagName => {
     const elem = {
-      value:'', textContent:'', innerHTML:'', children:[], listeners:{}, dataset:{},
+      tagName, value:'', textContent:'', innerHTML:'', children:[], listeners:{}, dataset:{},
       style:{setProperty(){}}, classList:{
         classes:new Set(), add(v){this.classes.add(v)}, remove(v){this.classes.delete(v)},
         contains(v){return this.classes.has(v)}, toggle(v,on){on?this.add(v):this.remove(v)}
@@ -41,6 +41,7 @@ function appHarness(initial=seed({}), start=[2026,11,1]){
       addEventListener(name,fn){this.listeners[name]=fn},
       appendChild(child){this.children.push(child)},
       append(...children){this.children.push(...children)},
+      replaceChildren(...children){this.children=children},
       setAttribute(){}, removeAttribute(){},
       querySelectorAll(){return []}, querySelector(){return null}
     };
@@ -81,7 +82,7 @@ function appHarness(initial=seed({}), start=[2026,11,1]){
       get month(){return dateKey(statsMonthAnchor)}, get statsWeek(){return dateKey(statsWeekAnchor)},
       stepValue,acceptManualSteps,weekSimpleStats,monthSimpleStats,customSimpleStats,
       customStatsMissingDates,missingRitamCsvData,downloadCSV,exportJSON,importJSON,
-      activePlanForDay,plannedCountForWeek,completedCountForWeek,ensureWeek,save,
+      activePlanForDay,plannedCountForWeek,completedCountForWeek,ensureWeek,save,renderExtras,
       selectDate,showStats,showMain,updateSummary,updateDayStatus,resumeDay,
       dailyGoalForDate,weekGoalForMonday,dateKey,parseDateKey
     };
@@ -223,6 +224,67 @@ test('scap survives a legacy import, migration, storage and JSON export but cann
   assert.deepEqual(JSON.parse(h.storage.getItem(KEY)).weeks['2026-09-14'].days,old.days);
 });
 
+test('extras render only literal text, preserve historical and unknown IDs, and do not write storage',()=>{
+  const marker='<b data-synthetic-marker>Ukázka & text</b>';
+  const extras=['scap','glute',marker,'constructor','scap','legacy-custom'];
+  const h=appHarness(seed({'2031-02-03':week([day('42',{extras})])}),[2031,2,3]);
+  const original=h.storage.getItem(KEY);
+  const box=h.get('extra-list-0');
+  Object.defineProperty(box,'innerHTML',{set(){assert.fail('Imported extras must never use innerHTML')}});
+  h.api.renderExtras(0);
+  assert.equal(box.children.length,extras.length);
+  const strong=i=>box.children[i].children[0].children[0];
+  const small=i=>box.children[i].children[0].children[1];
+  assert.equal(strong(0).textContent,'Stažení lopatek');
+  assert.equal(small(0).textContent,'Historický záznam');
+  assert.equal(box.children[0].children.length,1);
+  assert.equal(strong(1).textContent,'Stažení hýždí ');
+  assert.equal(small(1).textContent,'5× po 5 s');
+  assert.equal(strong(2).textContent,marker+' ');
+  assert.deepEqual(strong(2).children.map(el=>el.tagName),['span']);
+  assert.equal(strong(3).textContent,'constructor ');
+  assert.equal(strong(4).textContent,'Stažení lopatek');
+  assert.equal(strong(5).textContent,'legacy-custom ');
+  assert.equal(h.storage.getItem(KEY),original);
+  assert.deepEqual(plain(h.api.ensureWeek().days[0].extras),extras);
+  // Delete only the selected removable record; duplicates and retired IDs survive.
+  box.children[2].children[1].listeners.click();
+  assert.deepEqual(JSON.parse(h.storage.getItem(KEY)).weeks['2031-02-03'].days[0].extras,
+    ['scap','glute','constructor','scap','legacy-custom']);
+});
+
+test('JSON import rejects malformed extra lists without changing saved or in-memory data',async()=>{
+  const h=appHarness(seed({'2031-02-03':week([day('42',{extras:['scap','legacy-custom']})])}),[2031,2,3]);
+  const original=h.storage.getItem(KEY), memory=h.json();
+  for(const extras of ['legacy-custom',null,['glute',42],['scap',{label:'synthetic'}]]){
+    await h.import(seed({'2031-02-03':week([day('99',{extras})])}));
+    assert.match(h.alerts.at(-1),/Neplatný seznam cviků navíc/);
+    assert.equal(h.storage.getItem(KEY),original);
+    assert.deepEqual(h.json(),memory);
+  }
+  const unknown='<b>syntetický historický údaj</b>';
+  const valid=week([day('123',{extras:['scap',unknown,'glute','scap']})]);
+  delete valid.days[1].extras; // Older backups may omit this field.
+  await h.import(seed({'2031-02-03':valid}));
+  assert.equal(h.alerts.at(-1),'Záloha byla načtena.');
+  assert.deepEqual(h.json().weeks['2031-02-03'].days[0].extras,['scap',unknown,'glute','scap']);
+  assert.deepEqual(h.json().weeks['2031-02-03'].days[1].extras,[]);
+  assert.equal(h.csv('2031-02-03','2031-02-03')[1][15],
+    'Stažení lopatek | '+unknown+' | Stažení hýždí | Stažení lopatek');
+});
+
+test('already stored malformed extra values are rendered safely without rewriting them',()=>{
+  const extras=[{label:'<b>syntetický</b>',toString:'not a function'},42,null];
+  const h=appHarness(seed({'2031-02-03':week([day('42',{extras})])}),[2031,2,3]);
+  const original=h.storage.getItem(KEY),box=h.get('extra-list-0');
+  Object.defineProperty(box,'innerHTML',{set(){assert.fail('Imported extras must never use innerHTML')}});
+  h.api.renderExtras(0);
+  assert.deepEqual(box.children.map(row=>row.children[0].children[0].textContent),
+    extras.map(ex=>JSON.stringify(ex)+' '));
+  assert.equal(h.storage.getItem(KEY),original);
+  assert.deepEqual(plain(h.api.ensureWeek().days[0].extras),extras);
+});
+
 test('JSON import quota failure leaves previous storage and app unchanged, even when migration is needed',async()=>{
   const h=appHarness(seed({'2026-10-26':week([day('123')])}));
   const before=h.storage.getItem(KEY), memory=h.json();
@@ -283,7 +345,7 @@ function workerHarness(){
     put:async(key,response)=>stored.set(typeof key==='string'?key:key.url,response),
     addAll:async()=>{}
   };
-  const cacheNames=new Set(['moj-ritam-v2',CACHE,'unrelated-cache']);
+  const cacheNames=new Set(['moj-ritam-v2','moj-ritam-v3',CACHE,'unrelated-cache']);
   let networkResponse=new Response('new app'),offline=false;
   vm.runInNewContext(sw,{
     self:{addEventListener:(n,fn)=>handlers[n]=fn,skipWaiting(){},clients:{claim(){}}},
