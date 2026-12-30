@@ -1354,6 +1354,63 @@ function setTheme(theme){
     syncVisibleSteps();
   }
 
+  function renderExtras(dayIndex){
+    const day=ensureWeek().days[dayIndex];
+    const box=document.getElementById(`extra-list-${dayIndex}`);
+    if(!box) return;
+    box.replaceChildren();
+    if(!day.extras.length){
+      const empty=document.createElement('div');
+      empty.className='empty-ex';
+      empty.textContent='Zatím žádný cvik navíc.';
+      box.appendChild(empty);
+      return;
+    }
+    day.extras.forEach((ex,idx)=>{
+      // Imported IDs are data, never markup or inherited catalog properties.
+      const historical=typeof ex==='string' && Object.hasOwn(HISTORICAL_EXERCISES,ex);
+      const active=typeof ex==='string' && Object.hasOwn(EXERCISES,ex);
+      const name=historical ? HISTORICAL_EXERCISES[ex] : active ? EXERCISES[ex].name
+        : typeof ex==='string' ? ex : (JSON.stringify(ex) ?? '');
+      const row=document.createElement('div');
+      row.className='checkrow';
+      row.style.marginTop='6px';
+      const label=document.createElement('span');
+      label.className='ct';
+      const strong=document.createElement('strong');
+      strong.textContent=name;
+      const small=document.createElement('small');
+      if(historical){
+        small.textContent='Historický záznam';
+      }else{
+        strong.textContent+=' ';
+        const suffix=document.createElement('span');
+        suffix.style.color='var(--green)';
+        suffix.textContent='· navíc';
+        strong.appendChild(suffix);
+        small.textContent=active ? EXERCISES[ex].dose : '';
+      }
+      label.append(strong,small);
+      row.appendChild(label);
+      if(!historical){
+        const btn=document.createElement('button');
+        btn.type='button';
+        btn.className='btn remove-extra';
+        btn.dataset.day=String(dayIndex);
+        btn.dataset.index=String(idx);
+        btn.style.minHeight='36px';
+        btn.style.padding='6px 9px';
+        btn.textContent='Smazat';
+        btn.addEventListener('click',()=>{
+          ensureWeek().days[dayIndex].extras.splice(idx,1);
+          save(); renderExtras(dayIndex); updateSummary();
+        });
+        row.appendChild(btn);
+      }
+      box.appendChild(row);
+    });
+  }
+
   function renderWeek(){
     const w=ensureWeek();
     const weekKey=dateKey(viewMonday);
@@ -1481,35 +1538,6 @@ function setTheme(theme){
     `;
     holder.appendChild(wrap);
     syncVisibleSteps();
-
-    function renderExtras(dayIndex){
-      const day=ensureWeek().days[dayIndex];
-      const box=document.getElementById(`extra-list-${dayIndex}`);
-      if(!box) return;
-      if(!day.extras.length){
-        box.innerHTML='<div class="empty-ex">Zatím žádný cvik navíc.</div>';
-        return;
-      }
-      box.innerHTML=day.extras.map((ex,idx)=>{
-        if(Object.hasOwn(HISTORICAL_EXERCISES,ex)){
-          return `<div class="checkrow" style="margin-top:6px;">
-            <span class="ct"><strong>${HISTORICAL_EXERCISES[ex]}</strong><small>Historický záznam</small></span>
-          </div>`;
-        }
-        const meta=EXERCISES[ex] || {name:ex,dose:''};
-        return `<div class="checkrow" style="margin-top:6px;">
-          <span class="ct"><strong>${meta.name} <span style="color:var(--green);">· navíc</span></strong><small>${meta.dose}</small></span>
-          <button type="button" class="btn remove-extra" data-day="${dayIndex}" data-index="${idx}" style="min-height:36px;padding:6px 9px;">Smazat</button>
-        </div>`;
-      }).join('');
-      box.querySelectorAll('.remove-extra').forEach(btn=>{
-        btn.addEventListener('click',()=>{
-          const dayI=Number(btn.dataset.day), idx=Number(btn.dataset.index);
-          ensureWeek().days[dayI].extras.splice(idx,1);
-          save(); renderExtras(dayI); updateSummary();
-        });
-      });
-    }
 
     renderExtras(i);
 
@@ -1799,6 +1827,16 @@ function setTheme(theme){
       for(const [key,week] of Object.entries(data.weeks)){
         if(!validIsoDate(key) || !week || typeof week!=='object' || Array.isArray(week)){
           throw new Error('Neplatný záznam týdne.');
+        }
+        // Old backups may omit extras. Reject malformed supplied lists before
+        // normalization or saving; preserve all string IDs, including unknown ones.
+        if(Array.isArray(week.days)){
+          for(const day of week.days){
+            if(day && Object.hasOwn(day,'extras') &&
+               (!Array.isArray(day.extras) || day.extras.some(ex=>typeof ex!=='string'))){
+              throw new Error('Neplatný seznam cviků navíc v záloze.');
+            }
+          }
         }
         normalizeWeek(week);
       }

@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "tydenni_pohyb_v1"
 TZ = ZoneInfo("Europe/Prague")
-CACHE = "moj-ritam-v3"
+CACHE = "moj-ritam-v4"
 
 
 def day(steps="", **kwargs):
@@ -301,6 +301,56 @@ class RegressionTests(unittest.TestCase):
         self.assertTrue(all("scap" not in p for p in new_week["plan"]))
         self.assertTrue(all("scap" not in d["exercises"] and "scap" not in d["extras"]
                             for d in new_week["days"]))
+
+    def test_imported_extra_ids_are_literal_text_and_roundtrip_without_rewriting(self):
+        self.open(when=(2031, 2, 3))
+        self.settings()
+        marker = '<b data-synthetic-marker>Ukázka & text</b>'
+        extras = ["scap", "glute", marker, "legacy-custom", "scap"]
+        payload = data({"2031-02-03": week(day("42", extras=extras))})
+        self.assertEqual(self.import_json(payload), "Záloha byla načtena.")
+        original = self.raw_storage()
+        self.assertEqual(self.export_json()["weeks"]["2031-02-03"]["days"][0]["extras"], extras)
+        rows = self.export_csv("2031-02-03", "2031-02-03")
+        self.assertEqual(rows[0]["Cviky navíc"],
+                         "Stažení lopatek | Stažení hýždí | " + marker + " | legacy-custom | Stažení lopatek")
+        self.page.locator("#backSettings").click()
+        rows = self.page.locator("#extra-list-0 > .checkrow")
+        self.assertEqual(rows.count(), len(extras))
+        self.assertEqual(rows.nth(2).locator("strong").inner_text(), marker + " · navíc")
+        self.assertEqual(self.page.locator("[data-synthetic-marker]").count(), 0)
+        self.assertEqual(rows.nth(0).locator("small").inner_text(), "Historický záznam")
+        self.assertEqual(rows.nth(4).locator(".remove-extra").count(), 0)
+        self.assertEqual(self.raw_storage(), original)
+        self.page.reload()
+        self.page.wait_for_selector("#extra-list-0 > .checkrow")
+        self.assertEqual(self.raw_storage(), original)
+        self.assertEqual(rows.nth(2).locator("strong").inner_text(), marker + " · navíc")
+        self.assertEqual(self.page.locator("[data-synthetic-marker]").count(), 0)
+        rows.nth(2).locator(".remove-extra").click()
+        self.assertEqual(self.storage()["weeks"]["2031-02-03"]["days"][0]["extras"],
+                         ["scap", "glute", "legacy-custom", "scap"])
+        self.assertEqual(rows.count(), 4)
+
+    def test_malformed_extras_import_rejected_and_saved_legacy_values_preserved(self):
+        # Only synthetic data in the isolated context. Malformed old entries
+        # should remain readable as text without an implicit storage rewrite.
+        extras = [{"label": "<b>syntetický</b>", "toString": "not a function"}, 42, None,
+                  "constructor", "scap"]
+        self.open(data({"2031-02-03": week(day("42", extras=extras))}), when=(2031, 2, 3))
+        original = self.raw_storage()
+        rows = self.page.locator("#extra-list-0 > .checkrow")
+        self.assertEqual(rows.count(), len(extras))
+        self.assertIn("<b>syntetický</b>", rows.nth(0).locator("strong").inner_text())
+        self.assertEqual(rows.nth(0).locator("b").count(), 0)
+        self.assertEqual(rows.nth(3).locator("strong").inner_text(), "constructor · navíc")
+        self.assertEqual(self.raw_storage(), original)
+        self.settings()
+        for malformed in ("legacy-custom", ["glute", {"label": "synthetic"}]):
+            candidate = data({"2031-02-03": week(day("99", extras=malformed))})
+            self.assertIn("Neplatný seznam cviků navíc", self.import_json(candidate))
+            self.assertEqual(self.raw_storage(), original)
+            self.assertEqual(self.export_json()["weeks"]["2031-02-03"]["days"][0]["extras"], extras)
 
     def test_json_import_rollback_on_quota_and_readback_failure(self):
         self.open(data({"2026-10-26": week(day("123"))}))
